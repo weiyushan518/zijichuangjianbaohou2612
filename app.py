@@ -14,12 +14,11 @@ from seleniumbase import SB
 # 环境变量配置
 EMAIL = os.environ.get("EMAIL") or ""
 PASSWORD = os.environ.get("PASSWORD") or ""
-SERVER_ID = (os.environ.get("SERVER_ID") or "767143bf").strip()
+SERVER_ID = (os.environ.get("SERVER_ID") or "").strip()
 TG_CHAT_ID = os.environ.get("TG_CHAT_ID") or ""
 TG_BOT_TOKEN = os.environ.get("TG_BOT_TOKEN") or ""
 
 BASE_URL = "https://panel.enzonic.com"
-CONSOLE_URL = f"{BASE_URL}/server/{SERVER_ID}/console"
 
 if not (EMAIL and PASSWORD):
     print("ℹ️ 未配置 EMAIL 和 PASSWORD，脚本终止。")
@@ -55,7 +54,7 @@ def format_notification(status: str, extra: str = "", error: str = "", online_ti
         "",
         f"{status}",
         f"👤 登录账户: {masked_email}",
-        f"🖥️ 服务器ID: {SERVER_ID}",
+        f"🖥️ 服务器ID: {SERVER_ID or '自动识别/未获取'}",
     ]
     if online_time:
         lines.append(f"⏳ 剩余在线: {online_time}")
@@ -330,7 +329,28 @@ def extract_online_time(page_text: str) -> str:
     return match.group(1).strip() if match else ""
 
 
+def detect_server_id(sb) -> str:
+    return str(
+        js(
+            sb,
+            """
+            var links = Array.from(document.querySelectorAll('a[href]'));
+            for (var i = 0; i < links.length; i++) {
+                var h = links[i].getAttribute('href') || '';
+                var m = h.match(/\\/(?:server|s)\\/([a-zA-Z0-9_-]+)/);
+                if (m) return m[1];
+            }
+            var m2 = location.pathname.match(/\\/(?:server|s)\\/([a-zA-Z0-9_-]+)/);
+            return m2 ? m2[1] : '';
+            """,
+            "",
+        )
+    ).strip()
+
+
 def main():
+    global SERVER_ID
+
     print("#" * 25)
     print("   Enzonic 自动保活")
     print("#" * 25)
@@ -390,16 +410,31 @@ def main():
             sb.sleep(8)
             sb.wait_for_ready_state_complete()
 
-            print(f"🌐 跳转控制台: {CONSOLE_URL}")
-            sb.open(CONSOLE_URL)
+            target_url = f"{BASE_URL}/server/{SERVER_ID}/console" if SERVER_ID else BASE_URL
+            print(f"🌐 跳转控制台: {target_url}")
+            sb.open(target_url)
             sb.wait_for_ready_state_complete()
             sb.sleep(5)
 
             current_url = sb.get_current_url()
+            if not SERVER_ID:
+                detected_id = detect_server_id(sb)
+                if detected_id:
+                    SERVER_ID = detected_id
+                    print(f"🔎 自动识别到 SERVER_ID: {SERVER_ID}")
+                    console_url = f"{BASE_URL}/server/{SERVER_ID}/console"
+                    if f"/server/{SERVER_ID}" not in current_url:
+                        sb.open(console_url)
+                        sb.wait_for_ready_state_complete()
+                        sb.sleep(4)
+                        current_url = sb.get_current_url()
+                else:
+                    print("⚠️ 未自动识别到 SERVER_ID，继续检查当前页面")
+
             current_title = sb.get_title()
             print(f"📝 当前URL: {current_url}, Title: {current_title}")
 
-            if f"/server/{SERVER_ID}" in current_url and "/login" not in current_url:
+            if "/login" not in current_url and (SERVER_ID or "enzonic" in current_url.lower()):
                 login_ok = True
                 print("✅ 登录成功，当前已到达 Enzonic 控制台")
             else:
@@ -481,9 +516,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-```[cite: 4, 8, 9, 10, 11]
-
-### GitHub Actions 配套检查
-* 在仓库 Secrets 里填好 `EMAIL`、`PASSWORD`、`SERVER_ID`（默认 `767143bf`），需要通知再填 `TG_BOT_TOKEN`、`TG_CHAT_ID`[cite: 4, 9, 10, 11]。
-* 如果 `renew.yml` 挂了代理，在运行 `app.py` 的 `env` 里加上 `IS_PROXY: "true"`（以及对应的代理地址变量）[cite: 9, 10, 11]。
-* 第一次跑建议手动点一次 `workflow_dispatch`，看控制台日志里登录表单和 `Keep online` 是否都能点中[cite: 4, 9, 10, 11]。
